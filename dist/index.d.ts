@@ -1,5 +1,4 @@
 import { Accessor } from "vanilla-signal";
-//#region src/index.d.ts
 type MessageParams = Record<string, any>;
 type MessageRecord = Record<string, any>;
 type LocaleMessages = Record<string, MessageRecord>;
@@ -49,7 +48,7 @@ type Translator = (key: string, params?: MessageParams, options?: TranslateOptio
  * 翻译方法会读取内部 signal；在 vanilla-signal 的 reactive context 中调用时，
  * locale 或 messages 变化会触发依赖重新计算。
  */
-declare class I18n {
+export declare class I18n {
   private _locale;
   private _setLocaleSignal;
   private _fallbackLocale;
@@ -82,12 +81,11 @@ declare class I18n {
   private _notify;
   private _handleMissing;
 }
-declare function createI18n(options?: I18nOptions): I18n;
-declare const defaultI18n: I18n;
-declare function setLanguages(obj: LocaleMessages): void;
-declare function getLanguages(): LocaleMessages;
-declare function getLocale(): string;
-declare function getLang(): 'en' | 'zh';
-declare function t(key: string, paramsOrLanguages?: MessageParams | LocaleMessages, optionsOrLang?: TranslateOptions | string | null): string;
-//#endregion
-export { I18n, I18n as default, createI18n, defaultI18n, getLang, getLanguages, getLocale, setLanguages, t };
+export declare function createI18n(options?: I18nOptions): I18n;
+export declare const defaultI18n: I18n;
+export declare function setLanguages(obj: LocaleMessages): void;
+export declare function getLanguages(): LocaleMessages;
+export declare function getLocale(): string;
+export declare function getLang(): 'en' | 'zh';
+export declare function t(key: string, paramsOrLanguages?: MessageParams | LocaleMessages, optionsOrLang?: TranslateOptions | string | null): string;
+export { I18n as default };

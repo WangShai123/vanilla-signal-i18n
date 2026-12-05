@@ -50,13 +50,6 @@
   },
   "devDependencies": {
     "typescript": "^7.0.2",
-    "vite-plus": "^0.3.0"
-  },
-  "devEngines": {
-    "packageManager": {
-      "name": "npm",
-      "version": "12.0.2",
-      "onFail": "download"
-    }
+    "vite-plus": "catalog:"
   }
 }

@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite-plus';
-import type { OxfmtConfig } from 'oxfmt';
+import type { OxfmtConfig } from 'vite-plus/fmt';
 import fmtConfig from './.oxfmtrc.json' with { type: 'json' };
 
 export default defineConfig({
@@ -8,11 +8,12 @@ export default defineConfig({
     outDir: 'dist',
     format: ['esm', 'umd'],
     globalName: 'vanillaSignalI18n',
-    target: 'es2020',
+    target: 'es2022',
     platform: 'browser',
     minify: true,
     clean: true,
     outputOptions: {
+      comments: { annotation: false },
       globals: {
         'vanilla-signal': 'vanillaSignal',
       },
@@ -22,8 +23,9 @@ export default defineConfig({
         js: format === 'es' ? '.js' : '.js',
       };
     },
-    dts: true,
+    dts: { generator: 'tsrs' },
     exports: false,
+    sourcemap: false,
   },
 
   lint: {
