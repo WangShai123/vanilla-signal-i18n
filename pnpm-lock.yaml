@@ -16,14 +16,13 @@ overrides:
 importers:
 
   .:
-    dependencies:
-      vanilla-signal:
-        specifier: ^1.1.15
-        version: 1.1.15
     devDependencies:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
+      vanilla-signal:
+        specifier: ^1.2.0
+        version: 1.2.0
       vite-plus:
         specifier: 'catalog:'
         version: 1.9.0(@vitest/ui@5.1.2)(typescript@7.0.2)
@@ -961,8 +960,8 @@ packages:
     engines: {node: '>=16.20.0'}
     hasBin: true
 
-  vanilla-signal@1.1.15:
-    resolution: {integrity: sha512-vZuRzSrAGx/8E5zPkKFc8/M/gChi7WDBeU3rH3bF8n1vGR5Hzcp8WOEFut+b53Cv7z4bITo/+gU1QhVSuj81Cw==}
+  vanilla-signal@1.2.0:
+    resolution: {integrity: sha512-xJdlQbri0MFg9xsktzIGUwR1Tkt37W9zA+DSv3anfPdxAdHLB+o+N4pEdLJBzq+sAAK3E0YHjnEAXvoU2WyO8A==}
 
   vite-plus@1.9.0:
     resolution: {integrity: sha512-HgGvgE2G2HjnkaFkWPnUSCsBgDkXu0GiD9vKzACG64Wiu9Xoh6P5D34dIepPpTr6XJwnB0inYzz1WNnejUdfpQ==}
@@ -1669,7 +1668,7 @@ snapshots:
       '@typescript/typescript-win32-arm64': 7.0.2
       '@typescript/typescript-win32-x64': 7.0.2
 
-  vanilla-signal@1.1.15: {}
+  vanilla-signal@1.2.0: {}
 
   vite-plus@1.9.0(@vitest/ui@5.1.2)(typescript@7.0.2):
     dependencies:

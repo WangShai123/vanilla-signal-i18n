@@ -1,14 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { createEffect, createRoot, flushSync } from 'vanilla-signal';
+import { describe, expect, it, vi } from 'vite-plus/test';
 
-import {
-  I18n,
-  createI18n,
-  defaultI18n,
-  getLanguages,
-  getLocale,
-  setLanguages,
-  t,
-} from '../src/index';
+import { I18n, createI18n } from '../src/index';
 
 describe('I18n', () => {
   it('translates nested keys with locale normalization, interpolation, and fallback chain', () => {
@@ -69,6 +62,99 @@ describe('I18n', () => {
 
     expect(i18n.t('nested.title')).toBe('Replaced');
     expect(i18n.t('nested.body')).toBe('nested.body');
+  });
+
+  it('tracks the language packs searched and switches dependencies when a translation is added or removed', () => {
+    const i18n = createI18n({
+      locale: 'fr-CA',
+      fallbackLocale: 'en-US',
+      messages: { en: { title: 'Settings' }, es: { title: 'Ajustes' } },
+    });
+    const translations: string[] = [];
+    const root = createRoot(() => {
+      createEffect(() => {
+        translations.push(i18n.t('title'));
+      });
+    });
+
+    try {
+      i18n.setMessages({ de: { title: 'Einstellungen' } }, { merge: true });
+      flushSync();
+      expect(translations).toEqual(['Settings']);
+
+      i18n.addMessages('fr', { title: 'Paramètres' });
+      flushSync();
+      i18n.setFallbackLocale('es');
+      i18n.addMessages('en', { title: 'Preferences' });
+      flushSync();
+      expect(translations).toEqual(['Settings', 'Paramètres']);
+
+      i18n.setMessages({ es: { title: 'Configuración' } });
+      flushSync();
+      expect(translations).toEqual(['Settings', 'Paramètres', 'Configuración']);
+
+      i18n.destroy();
+      flushSync();
+      expect(translations.at(-1)).toBe('title');
+    } finally {
+      root.dispose();
+    }
+  });
+
+  it('tracks the full catalogue and a specific language pack independently', () => {
+    const i18n = createI18n({
+      locale: 'en',
+      messages: { en: { title: 'Settings' } },
+    });
+    const readCatalog = vi.fn(() => i18n.getMessages());
+    const readEnglish = vi.fn(() => i18n.getMessages('en'));
+    const root = createRoot(() => {
+      createEffect(readCatalog);
+      createEffect(readEnglish);
+    });
+
+    try {
+      const initial = i18n.getMessages();
+      i18n.addMessages('fr', { title: 'Paramètres' });
+      i18n.setFallbackLocale('fr');
+      flushSync();
+
+      expect(readCatalog).toHaveBeenCalledTimes(2);
+      expect(readEnglish).toHaveBeenCalledTimes(1);
+      expect(initial).toEqual({ en: { title: 'Settings' } });
+      expect(i18n.getMessages()).toEqual({
+        en: { title: 'Settings' },
+        fr: { title: 'Paramètres' },
+      });
+    } finally {
+      root.dispose();
+    }
+  });
+
+  it('keeps message and locale writes from subscribing the calling effect', () => {
+    const i18n = createI18n({ locale: 'en' });
+    const write = vi.fn(() => {
+      i18n.setLocale('');
+      i18n.addMessages('', { title: 'Settings' });
+      i18n.setMessages({ en: { label: 'Save' } }, { merge: true });
+    });
+    const root = createRoot(() => {
+      createEffect(write);
+    });
+
+    try {
+      i18n.setFallbackLocale('fr');
+      i18n.setLocale('fr');
+      i18n.addMessages('en', { label: 'Apply' });
+      flushSync();
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(i18n.getMessages('en')).toEqual({
+        title: 'Settings',
+        label: 'Apply',
+      });
+    } finally {
+      root.dispose();
+    }
   });
 
   it('resolves keys and emits subscription events for locale and message changes', () => {
@@ -139,7 +225,7 @@ describe('I18n', () => {
     const modalT = i18n.createTranslator('modal', { locale: 'zh' });
 
     expect(modalT('title')).toBe('弹窗');
-    expect(modalT('title', {}, 'en')).toBe('Dialog');
+    expect(modalT('title', {}, { locale: 'en' })).toBe('Dialog');
     expect(modalT('missing')).toBe('[missing:modal.missing]');
     expect(missing).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -166,39 +252,17 @@ describe('I18n', () => {
     expect(i18n.t('ok')).toBe('ok');
     expect(listener).not.toHaveBeenCalled();
   });
-});
-
-describe('legacy utility API', () => {
-  beforeEach(() => {
-    defaultI18n.setLocale('en');
-    defaultI18n.setFallbackLocale('en');
-    defaultI18n.setMessages({});
-  });
-
-  it('delegates setLanguages, getLanguages, getLocale, and t to the default instance', () => {
-    setLanguages({
-      en: { ok: 'OK', hello: 'Hello {name}' },
-      zh: { ok: '确定' },
+  it('overrides the locale for a single translation', () => {
+    const i18n = createI18n({
+      locale: 'en',
+      messages: {
+        en: { hello: 'Hello {user.name}' },
+        fr: { hello: 'Bonjour {user.name}' },
+      },
     });
+    const params = { user: { name: 'Ada' } };
 
-    expect(getLocale()).toBe('en');
-    expect(getLanguages()).toEqual({
-      en: { ok: 'OK', hello: 'Hello {name}' },
-      zh: { ok: '确定' },
-    });
-    expect(t('hello', { name: 'Ada' })).toBe('Hello Ada');
-  });
-
-  it('keeps the old t(key, languages, lang) signature', () => {
-    expect(
-      t(
-        'ok',
-        {
-          en: { ok: 'OK' },
-          zh: { ok: '确定' },
-        },
-        'zh'
-      )
-    ).toBe('确定');
+    expect(i18n.t('hello', params, { locale: 'fr' })).toBe('Bonjour Ada');
+    expect(i18n.t('hello', params)).toBe('Hello Ada');
   });
 });

@@ -1,8 +1,12 @@
 # I18n
 
-I18n is a reactive internationalization manager based on `vanilla-signal`, with source code located in `src/i18n.js`. It can create independent instances via `new I18n(options)` or `createI18n(options)`. It also retains legacy utility functions like `setLanguages/getLanguages/getLocale/getLang/t` for compatibility with older projects.
+I18n is a reactive internationalization manager powered by `vanilla-signal`. Create an instance with `createI18n(options)` or `new I18n(options)`. Each instance manages its own locale, fallback locale, and language packs.
 
-It is recommended to use independent instances in new code to avoid sharing global language state across multiple pages or components.
+[中文](README_zh.md)
+
+## Lightweight
+
+Package size: 4KB, compressed to 1KB.
 
 ## Installation
 
@@ -15,17 +19,20 @@ npm install vanilla-signal-i18n
 script:
 
 ```html
+<script src="https://unpkg.com/vanilla-signal/dist/index.umd.js"></script>
 <script src="https://unpkg.com/vanilla-signal-i18n/dist/index.umd.js"></script>
 ```
+
+Use the same `vanilla-signal` instance for the application and i18n so that application effects can track translations.
 
 ## Import
 
 ```js
 // esm
-import { I18n, createI18n, defaultI18n, t } from 'vanilla-signal-i18n';
+import { I18n, createI18n } from 'vanilla-signal-i18n';
 
 // umd: Global variable `vanillaSignalI18n`
-const { I18n, createI18n, defaultI18n, t } = vanillaSignalI18n;
+const { I18n, createI18n } = vanillaSignalI18n;
 ```
 
 ## Basic Usage
@@ -58,7 +65,7 @@ Keys support dot notation paths. When a translation is not found in the current 
 
 ## Reactive Translation
 
-`i18n.t()` reads internal signals. When called within a `vanilla-signal` reactive context, changes to `locale` or `messages` will automatically trigger re-computation.
+In a `vanilla-signal` reactive context, `i18n.t()` tracks the locale and language packs it reads during lookup. It tracks the default fallback locale when lookup reaches the fallback and relies on that default.
 
 ```js
 import { createEffect } from 'vanilla-signal';
@@ -169,44 +176,13 @@ Event types:
 | `fallback-locale` | Fallback language changes          |
 | `messages`        | Language packs are set or appended |
 
-## Default Instance
+## Per-call Locale Overrides
 
-`defaultI18n` is the built-in default instance of the library. Legacy utility functions delegate to it:
-
-```js
-import {
-  setLanguages,
-  getLanguages,
-  getLocale,
-  getLang,
-  t,
-} from 'vanilla-signal-i18n';
-
-setLanguages({
-  en: { ok: 'OK' },
-  zh: { ok: '确定' },
-});
-
-t('ok'); // Returns text based on current default locale
-getLanguages();
-getLocale();
-getLang();
-```
-
-`t()` is also compatible with the old signature:
+Pass `locale` or `fallbackLocale` in the third argument to `i18n.t()` to override the instance settings for a single translation.
 
 ```js
-t(
-  'ok',
-  {
-    en: { ok: 'OK' },
-    zh: { ok: '确定' },
-  },
-  'zh'
-); // 确定
+i18n.t('common.hello', { name: 'Ada' }, { locale: 'en' }); // Hello Ada
 ```
-
-For new code requiring interpolation, dynamic language switching, or isolated language states for different components, it is recommended to use the `i18n.t()` method of an independent `I18n` instance.
 
 ## Options
 
@@ -215,13 +191,12 @@ For new code requiring interpolation, dynamic language switching, or isolated la
 | `locale`         | `string`                              | Auto    | Initial language; reads html lang or browser if empty |
 | `fallbackLocale` | `string`                              | `'en'`  | Fallback language                                     |
 | `messages`       | `Record<string, Record<string, any>>` | `{}`    | Language packs                                        |
-| `languages`      | `Record<string, Record<string, any>>` | `{}`    | Alias for `messages`, for backward compatibility      |
 | `missing`        | `(payload: object) => string`         | `null`  | Handler function for missing translations             |
 | `warnMissing`    | `boolean`                             | `false` | Whether to output warning for missing translations    |
 
 ## Instance Properties
 
-The state of I18n is accessed via instance methods; no public properties are exposed for direct modification. `messages` are shallow/deep cloned upon writing to prevent direct reuse of external object references.
+Use `setMessages()` and `addMessages()` to update language packs and notify subscribers. Treat objects returned by `getMessages()` as read-only views.
 
 ## Instance Methods
 
@@ -233,10 +208,8 @@ The state of I18n is accessed via instance methods; no public properties are exp
 | `getFallbackLocale()`                    | Get the fallback locale                                                    |
 | `setFallbackLocale(locale)`              | Set the fallback locale                                                    |
 | `setMessages(messages, options)`         | Set complete language packs                                                |
-| `setLanguages(messages)`                 | Compatible alias for `setMessages()`                                       |
 | `addMessages(locale, messages, options)` | Append or replace language pack for a specific locale                      |
 | `getMessages(locale)`                    | Get language pack for a specific locale; returns all if no locale provided |
-| `getLanguages()`                         | Compatible alias for `getMessages()`                                       |
 | `has(key, options)`                      | Check if a key has an available translation                                |
 | `resolve(key, options)`                  | Resolve translation, returning matched locale and original value           |
 | `t(key, params, options)`                | Get translated text and perform interpolation                              |
@@ -283,6 +256,6 @@ When looking up translations, it falls back in the order of full locale, base la
 zh-cn -> zh -> en-us -> en
 ```
 
-## Translation
+## License
 
-- [中文](README_zh.md)
+MIT

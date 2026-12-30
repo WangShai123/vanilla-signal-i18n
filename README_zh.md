@@ -1,8 +1,12 @@
 # I18n
 
-I18n 是基于 `vanilla-signal` 的响应式国际化管理器，源码位于 `src/i18n.js`。它既可以通过 `new I18n(options)` 创建独立实例，也可以用 `createI18n(options)` 创建；同时保留 `setLanguages/getLanguages/getLocale/getLang/t` 这些历史工具函数，兼容旧项目。
+I18n 是基于 `vanilla-signal` 的响应式国际化管理器。通过 `createI18n(options)` 或 `new I18n(options)` 创建实例。每个实例独立管理当前语言、回退语言和语言包。
 
-推荐新代码优先使用独立实例，避免多个页面或组件共享同一个全局语言状态。
+[English](README.md)
+
+## 轻量
+
+包大小：4KB，压缩后 1KB。
 
 ## 安装
 
@@ -15,17 +19,20 @@ npm install vanilla-signal-i18n
 script:
 
 ```html
+<script src="https://unpkg.com/vanilla-signal/dist/index.umd.js"></script>
 <script src="https://unpkg.com/vanilla-signal-i18n/dist/index.umd.js"></script>
 ```
+
+应用和 i18n 需共用同一个 `vanilla-signal` 实例，应用里的 effect 才能追踪翻译变化。
 
 ## 导入
 
 ```js
 // esm
-import { I18n, createI18n, defaultI18n, t } from 'vanilla-signal-i18n';
+import { I18n, createI18n } from 'vanilla-signal-i18n';
 
 // umd: 全局变量 `vanillaSignalI18n`
-const { I18n, createI18n, defaultI18n, t } = vanillaSignalI18n;
+const { I18n, createI18n } = vanillaSignalI18n;
 ```
 
 ## 基础使用
@@ -58,7 +65,7 @@ i18n.t('common.hello', { name: 'World' }); // 你好 世界
 
 ## 响应式翻译
 
-`i18n.t()` 会读取内部 signal。在 `vanilla-signal` 的响应式上下文中调用时，`locale` 或 `messages` 变化会自动触发重新计算。
+在 `vanilla-signal` 的响应式上下文中，`i18n.t()` 会追踪查找时读取的语言和语言包。查找进入回退阶段并使用默认 fallback 时，也会追踪该设置。
 
 ```js
 import { createEffect } from 'vanilla-signal';
@@ -169,44 +176,13 @@ unsubscribe();
 | `fallback-locale` | 回退语言变化       |
 | `messages`        | 语言包被设置或追加 |
 
-## 默认实例
+## 为单次翻译指定语言
 
-`defaultI18n` 是库内置的默认实例。历史工具函数都委托给它：
-
-```js
-import {
-  setLanguages,
-  getLanguages,
-  getLocale,
-  getLang,
-  t,
-} from 'vanilla-signal-i18n';
-
-setLanguages({
-  en: { ok: 'OK' },
-  zh: { ok: '确定' },
-});
-
-t('ok'); // 根据当前默认 locale 返回文案
-getLanguages();
-getLocale();
-getLang();
-```
-
-`t()` 同时兼容旧签名：
+在 `i18n.t()` 的第三个参数中传入 `locale` 或 `fallbackLocale`，可为本次翻译覆盖实例设置。
 
 ```js
-t(
-  'ok',
-  {
-    en: { ok: 'OK' },
-    zh: { ok: '确定' },
-  },
-  'zh'
-); // 确定
+i18n.t('common.hello', { name: 'Ada' }, { locale: 'en' }); // Hello Ada
 ```
-
-新代码如果需要插值、动态切换语言或隔离不同组件的语言状态，建议使用独立 `I18n` 实例的 `i18n.t()`。
 
 ## Options
 
@@ -215,13 +191,12 @@ t(
 | `locale`         | `string`                              | 自动    | 初始语言；为空时读取 html lang 或浏览器 |
 | `fallbackLocale` | `string`                              | `'en'`  | 回退语言                                |
 | `messages`       | `Record<string, Record<string, any>>` | `{}`    | 语言包                                  |
-| `languages`      | `Record<string, Record<string, any>>` | `{}`    | `messages` 的别名，兼容旧命名           |
 | `missing`        | `(payload: object) => string`         | `null`  | 缺失翻译时的返回处理函数                |
 | `warnMissing`    | `boolean`                             | `false` | 缺失翻译时是否输出 warning              |
 
 ## 实例属性
 
-I18n 的状态通过实例方法读取，不暴露可直接修改的公共属性。`messages` 会在写入时做浅层/深层克隆，避免外部对象引用被直接复用。
+通过 `setMessages()` 和 `addMessages()` 更新语言包并通知订阅者。请将 `getMessages()` 返回的对象视为只读。
 
 ## 实例方法
 
@@ -233,10 +208,8 @@ I18n 的状态通过实例方法读取，不暴露可直接修改的公共属性
 | `getFallbackLocale()`                    | 获取回退语言                         |
 | `setFallbackLocale(locale)`              | 设置回退语言                         |
 | `setMessages(messages, options)`         | 设置完整语言包                       |
-| `setLanguages(messages)`                 | `setMessages()` 的兼容别名           |
 | `addMessages(locale, messages, options)` | 追加或替换指定语言的语言包           |
 | `getMessages(locale)`                    | 获取指定语言包；不传 locale 返回全部 |
-| `getLanguages()`                         | `getMessages()` 的兼容别名           |
 | `has(key, options)`                      | 判断 key 是否有可用翻译              |
 | `resolve(key, options)`                  | 解析翻译，返回命中语言和原始值       |
 | `t(key, params, options)`                | 获取翻译文案并执行插值               |
@@ -283,6 +256,6 @@ i18n.getLocale(); // zh-cn
 zh-cn -> zh -> en-us -> en
 ```
 
-## 翻译
+## License
 
-- [English](README.md)
+MIT

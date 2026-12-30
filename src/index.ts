@@ -1,18 +1,27 @@
-import { createSignal, type Accessor, type Setter } from 'vanilla-signal';
+import {
+  batch,
+  createSignal,
+  createStore,
+  untrack,
+  type Accessor,
+  type Setter,
+} from 'vanilla-signal';
 
 const DEFAULT_LOCALE = 'en';
 const DEFAULT_FALLBACK_LOCALE = 'en';
 const MESSAGE_TOKEN_RE = /\{([A-Za-z0-9_.-]+)\}/g;
+// Track full-catalogue reads separately from individual language packs.
+const MESSAGE_CATALOG = Symbol('messages');
 
 type MessageParams = Record<string, any>;
 type MessageRecord = Record<string, any>;
 type LocaleMessages = Record<string, MessageRecord>;
+type MessageStore = LocaleMessages & { [MESSAGE_CATALOG]: LocaleMessages };
 
 interface MessageContext {
-  key?: string;
-  locale?: string;
-  i18n?: I18n | null;
-  [key: string]: any;
+  key: string;
+  locale: string;
+  i18n: I18n;
 }
 
 type MissingHandler = (payload: {
@@ -27,10 +36,8 @@ interface I18nOptions {
   locale?: string;
   fallbackLocale?: string;
   messages?: LocaleMessages;
-  languages?: LocaleMessages;
   missing?: MissingHandler;
   warnMissing?: boolean;
-  [key: string]: any;
 }
 
 interface SetMessagesOptions {
@@ -63,7 +70,7 @@ type I18nListener = (event: I18nEvent) => void;
 type Translator = (
   key: string,
   params?: MessageParams,
-  options?: TranslateOptions | string
+  options?: TranslateOptions
 ) => string;
 
 function isPlainObject(value: unknown): value is MessageRecord {
@@ -106,15 +113,14 @@ function mergeMessages(target: unknown, source: unknown): MessageRecord {
 }
 
 function normalizeMessages(messages: unknown = {}): LocaleMessages {
-  const result: LocaleMessages = {};
+  if (!isPlainObject(messages)) return {};
 
-  if (!isPlainObject(messages)) return result;
-
-  for (const [locale, localeMessages] of Object.entries(messages)) {
-    result[normalizeLocale(locale)] = cloneMessages(localeMessages);
-  }
-
-  return result;
+  return Object.fromEntries(
+    Object.entries(messages).map(([locale, localeMessages]) => [
+      normalizeLocale(locale),
+      cloneMessages(localeMessages),
+    ])
+  );
 }
 
 function normalizeLocale(locale: unknown, fallback = DEFAULT_LOCALE): string {
@@ -128,20 +134,15 @@ function getLocaleBase(locale: string): string {
   return String(locale || '').split('-')[0];
 }
 
-function uniq(list: string[]): string[] {
-  return Array.from(new Set(list.filter(Boolean)));
-}
+function* createLocaleChain(locale: string, getFallbackLocale: () => string) {
+  yield locale;
+  const base = getLocaleBase(locale);
+  if (base && base !== locale) yield base;
 
-function createLocaleChain(locale: unknown, fallbackLocale: string): string[] {
-  const current = normalizeLocale(locale, fallbackLocale);
-  const fallback = normalizeLocale(fallbackLocale, DEFAULT_FALLBACK_LOCALE);
-
-  return uniq([
-    current,
-    getLocaleBase(current),
-    fallback,
-    getLocaleBase(fallback),
-  ]);
+  const fallback = getFallbackLocale();
+  for (const lang of new Set([fallback, getLocaleBase(fallback)])) {
+    if (lang && lang !== locale && lang !== base) yield lang;
+  }
 }
 
 function getPathValue(source: any, path: string): any {
@@ -156,8 +157,8 @@ function getPathValue(source: any, path: string): any {
 
 function formatMessage(
   value: any,
-  params: MessageParams = {},
-  context: MessageContext = {}
+  params: MessageParams,
+  context: MessageContext
 ): string {
   const resolved =
     typeof value === 'function' ? value(params || {}, context) : value;
@@ -205,73 +206,17 @@ function resolveInitialLocale(options: I18nOptions = {}): string {
   return normalizeLocale(detected, fallbackLocale);
 }
 
-function looksLikeMessagesMap(value: unknown): value is LocaleMessages {
-  if (!isPlainObject(value)) return false;
-
-  return Object.values(value).some((item) => {
-    return isPlainObject(item) || typeof item === 'function';
-  });
-}
-
-function translateFromMessages(
-  key: string,
-  messages: unknown,
-  locale: unknown,
-  fallbackLocale = 'en'
-): string {
-  const normalizedMessages = normalizeMessages(messages);
-  const chain = createLocaleChain(locale, fallbackLocale);
-
-  for (const lang of chain) {
-    const value = getPathValue(normalizedMessages[lang], key);
-    if (value !== undefined) {
-      return formatMessage(value, {}, { key, locale: lang, i18n: null });
-    }
-  }
-
-  return key;
-}
-
-function getLegacyBrowserLang(): 'en' | 'zh' {
-  if (typeof navigator === 'undefined') return 'en';
-  return navigator.language.toLowerCase().startsWith('en') ? 'en' : 'zh';
-}
-
-function getLegacyDocumentLocale(): 'en' | 'zh' {
-  if (typeof document === 'undefined') return getLegacyBrowserLang();
-
-  const langAttr = document.documentElement.getAttribute('lang');
-
-  if (langAttr) {
-    const langPrefix = langAttr.substring(0, 2).toLowerCase();
-
-    switch (langPrefix) {
-      case 'en':
-        return 'en';
-      case 'zh':
-        return 'zh';
-      default:
-        return 'en';
-    }
-  }
-
-  return getLegacyBrowserLang();
-}
-
 /**
  * 响应式国际化管理器。
  *
- * 翻译方法会读取内部 signal；在 vanilla-signal 的 reactive context 中调用时，
- * locale 或 messages 变化会触发依赖重新计算。
+ * 在 vanilla-signal 的响应式上下文中，翻译方法会追踪查找过程中读取的语言和语言包。
  */
 export class I18n {
   declare private _locale: Accessor<string>;
   declare private _setLocaleSignal: Setter<string>;
   declare private _fallbackLocale: Accessor<string>;
   declare private _setFallbackSignal: Setter<string>;
-  declare private _version: Accessor<number>;
-  declare private _setVersion: Setter<number>;
-  declare private _messages: LocaleMessages;
+  declare private _messages: MessageStore;
   declare private _listeners: Set<I18nListener>;
   declare private _missing: MissingHandler | null;
   declare private _warnMissing: boolean;
@@ -281,9 +226,7 @@ export class I18n {
       options.fallbackLocale,
       DEFAULT_FALLBACK_LOCALE
     );
-    const messages = normalizeMessages(
-      options.messages || options.languages || {}
-    );
+    const messages = normalizeMessages(options.messages);
     const initialLocale = resolveInitialLocale({
       locale: options.locale,
       fallbackLocale,
@@ -291,15 +234,16 @@ export class I18n {
 
     const [locale, setLocaleSignal] = createSignal(initialLocale);
     const [fallback, setFallbackSignal] = createSignal(fallbackLocale);
-    const [version, setVersion] = createSignal(0, { equals: false });
 
     this._locale = locale;
     this._setLocaleSignal = setLocaleSignal;
     this._fallbackLocale = fallback;
     this._setFallbackSignal = setFallbackSignal;
-    this._version = version;
-    this._setVersion = setVersion;
-    this._messages = messages;
+    this._messages = createStore(
+      Object.assign(Object.create(null) as LocaleMessages, messages, {
+        [MESSAGE_CATALOG]: messages,
+      })
+    );
     this._listeners = new Set();
     this._missing =
       typeof options.missing === 'function' ? options.missing : null;
@@ -315,10 +259,9 @@ export class I18n {
   }
 
   setLocale(locale: string): this {
-    const previousLocale = this._locale.peek
-      ? this._locale.peek()
-      : this._locale();
-    const nextLocale = normalizeLocale(locale, this.getFallbackLocale());
+    const previousLocale = untrack(this._locale);
+    const nextLocale =
+      normalizeLocale(locale, '') || untrack(this._fallbackLocale);
 
     if (previousLocale === nextLocale) return this;
 
@@ -337,9 +280,7 @@ export class I18n {
   }
 
   setFallbackLocale(locale: string): this {
-    const previousLocale = this._fallbackLocale.peek
-      ? this._fallbackLocale.peek()
-      : this._fallbackLocale();
+    const previousLocale = untrack(this._fallbackLocale);
     const nextLocale = normalizeLocale(locale, DEFAULT_FALLBACK_LOCALE);
 
     if (previousLocale === nextLocale) return this;
@@ -359,16 +300,19 @@ export class I18n {
     options: SetMessagesOptions = {}
   ): this {
     const nextMessages = normalizeMessages(messages);
-    this._messages = options.merge
-      ? mergeMessages(this._messages, nextMessages)
-      : nextMessages;
-    this._touch();
-    this._notify({ type: 'messages', messages: this._messages });
+    const merge = Boolean(options.merge);
+    if (merge) {
+      for (const [locale, pack] of Object.entries(nextMessages)) {
+        const current = untrack(() => this._messages[locale]);
+        nextMessages[locale] = mergeMessages(current, pack);
+      }
+    }
+    this._writeMessages(nextMessages, merge);
+    this._notify({
+      type: 'messages',
+      messages: untrack(() => this._messages[MESSAGE_CATALOG]),
+    });
     return this;
-  }
-
-  setLanguages(messages: LocaleMessages): this {
-    return this.setMessages(messages);
   }
 
   addMessages(
@@ -376,21 +320,19 @@ export class I18n {
     messages: MessageRecord,
     options: SetMessagesOptions = {}
   ): this {
-    const lang = normalizeLocale(locale, this.getFallbackLocale());
-    const merge = options.merge !== false;
-    const current = this._messages[lang] || {};
-
-    this._messages = {
-      ...this._messages,
-      [lang]: merge
-        ? mergeMessages(current, messages)
-        : cloneMessages(messages),
-    };
-    this._touch();
+    const lang = normalizeLocale(locale, '') || untrack(this._fallbackLocale);
+    const nextMessages =
+      options.merge === false
+        ? cloneMessages(messages)
+        : mergeMessages(
+            untrack(() => this._messages[lang]),
+            messages
+          );
+    this._writeMessages({ [lang]: nextMessages }, true);
     this._notify({
       type: 'messages',
       locale: lang,
-      messages: this._messages[lang],
+      messages: untrack(() => this._messages[lang]),
     });
 
     return this;
@@ -399,16 +341,10 @@ export class I18n {
   getMessages(): LocaleMessages;
   getMessages(locale: string): MessageRecord;
   getMessages(locale?: string): LocaleMessages | MessageRecord {
-    this._version();
+    if (!locale) return this._messages[MESSAGE_CATALOG];
 
-    if (!locale) return this._messages;
-
-    const lang = normalizeLocale(locale, this.getFallbackLocale());
+    const lang = normalizeLocale(locale, '') || this.getFallbackLocale();
     return this._messages[lang] || {};
-  }
-
-  getLanguages(): LocaleMessages {
-    return this.getMessages();
   }
 
   has(key: string, options: TranslateOptions = {}): boolean {
@@ -416,17 +352,15 @@ export class I18n {
   }
 
   resolve(key: string, options: TranslateOptions = {}): ResolveResult {
-    this._version();
-
-    const locale = normalizeLocale(
-      options.locale || this.getLocale(),
-      this.getFallbackLocale()
+    const locale =
+      normalizeLocale(options.locale || this.getLocale(), '') ||
+      this.getFallbackLocale();
+    const chain = createLocaleChain(locale, () =>
+      normalizeLocale(
+        options.fallbackLocale || this.getFallbackLocale(),
+        DEFAULT_FALLBACK_LOCALE
+      )
     );
-    const fallbackLocale = normalizeLocale(
-      options.fallbackLocale || this.getFallbackLocale(),
-      DEFAULT_FALLBACK_LOCALE
-    );
-    const chain = createLocaleChain(locale, fallbackLocale);
 
     for (const lang of chain) {
       const value = getPathValue(this._messages[lang], key);
@@ -451,14 +385,12 @@ export class I18n {
   t(
     key: string,
     params: MessageParams = {},
-    options: TranslateOptions | string = {}
+    options: TranslateOptions = {}
   ): string {
-    const translateOptions =
-      typeof options === 'string' ? { locale: options } : options || {};
-    const result = this.resolve(key, translateOptions);
+    const result = this.resolve(key, options);
 
     if (!result.found) {
-      return this._handleMissing(key, params, translateOptions, result);
+      return this._handleMissing(key, params, options, result);
     }
 
     return formatMessage(result.value, params, {
@@ -475,12 +407,9 @@ export class I18n {
     const prefix = namespace ? `${namespace}.` : '';
 
     return (key, params = {}, options = {}) => {
-      const nextOptions =
-        typeof options === 'string' ? { locale: options } : options || {};
-
       return this.t(`${prefix}${key}`, params, {
         ...defaults,
-        ...nextOptions,
+        ...options,
       });
     };
   }
@@ -498,12 +427,25 @@ export class I18n {
 
   destroy(): void {
     this._listeners.clear();
-    this._messages = {};
-    this._touch();
+    this._writeMessages({}, false);
   }
 
-  private _touch(): void {
-    this._setVersion((value) => value + 1);
+  private _writeMessages(packs: LocaleMessages, merge: boolean): void {
+    const catalog = merge
+      ? { ...untrack(() => this._messages[MESSAGE_CATALOG]), ...packs }
+      : packs;
+
+    batch(() => {
+      if (!merge) {
+        for (const lang of untrack(() => Object.keys(this._messages))) {
+          if (!Object.hasOwn(packs, lang)) delete this._messages[lang];
+        }
+      }
+      for (const [lang, pack] of Object.entries(packs)) {
+        this._messages[lang] = pack;
+      }
+      this._messages[MESSAGE_CATALOG] = catalog;
+    });
   }
 
   private _notify(event: I18nEvent): void {
@@ -539,43 +481,3 @@ export class I18n {
 export function createI18n(options: I18nOptions = {}): I18n {
   return new I18n(options);
 }
-
-export const defaultI18n = createI18n({
-  locale: getLegacyDocumentLocale(),
-  fallbackLocale: DEFAULT_FALLBACK_LOCALE,
-});
-
-export function setLanguages(obj: LocaleMessages): void {
-  defaultI18n.setLanguages(obj);
-}
-
-export function getLanguages(): LocaleMessages {
-  return defaultI18n.getLanguages();
-}
-
-export function getLocale(): string {
-  return defaultI18n.getLocale();
-}
-
-export function getLang(): 'en' | 'zh' {
-  return getLegacyBrowserLang();
-}
-
-export function t(
-  key: string,
-  paramsOrLanguages: MessageParams | LocaleMessages = {},
-  optionsOrLang: TranslateOptions | string | null = null
-): string {
-  if (looksLikeMessagesMap(paramsOrLanguages)) {
-    return translateFromMessages(
-      key,
-      paramsOrLanguages,
-      optionsOrLang || getLocale(),
-      defaultI18n.getFallbackLocale()
-    );
-  }
-
-  return defaultI18n.t(key, paramsOrLanguages, optionsOrLang || {});
-}
-
-export default I18n;
